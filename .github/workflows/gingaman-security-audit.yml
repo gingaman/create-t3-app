@@ -1,0 +1,36 @@
+name: Gingaman security audit
+on:
+  push:
+    branches: [gingaman/security-audit]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Static source triage
+        run: |
+          echo '=== CLI process, network, environment and filesystem operations ==='
+          git grep -nE 'execa|child_process|execSync|spawn\(|fetch\(|https?\.request|process\.env|homedir\(|\.ssh|\.npmrc|eval\(|new Function|base64|curl |wget ' -- cli/src || true
+          echo '=== Template security defaults ==='
+          git grep -nE 'skipValidation|protectedProcedure|publicProcedure|AUTH_SECRET|NEXTAUTH_SECRET|trustHost|httpOnly|secure:|dangerouslySetInnerHTML|\$queryRawUnsafe' -- cli/template | head -150 || true
+          echo '=== Lifecycle policy ==='
+          cat pnpm-workspace.yaml
+          git grep -nE '"(preinstall|install|postinstall|prepare)"' -- '*package.json' || true
+          echo '=== Lockfile nonstandard sources ==='
+          grep -nE 'tarball:|git\+|github\.com/|http://' pnpm-lock.yaml | head -80 || true
+      - name: Registry advisory audit
+        run: |
+          set +e
+          npm exec --yes --package=pnpm@10.8.0 -- pnpm audit --json > /tmp/audit.json
+          result=$?
+          echo "AUDIT_EXIT=$result"
+          node -e 'const a=require("/tmp/audit.json"); console.log(JSON.stringify(a.metadata||a.error||a,null,2)); for(const v of Object.values(a.advisories||{})) console.log(JSON.stringify({module:v.module_name,severity:v.severity,title:v.title,range:v.vulnerable_versions,patch:v.patched_versions,url:v.url}))'
+          exit 0
